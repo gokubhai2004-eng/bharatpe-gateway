@@ -6,7 +6,7 @@ const app = express();
 app.use(express.json());
 
 // =========================================================================
-// HELPER: CORE BHARATPE SETTLEMENT SCANNER (AAPKA EXACT FAST ENGINE)
+// HELPER: CORE BHARATPE SETTLEMENT SCANNER
 // =========================================================================
 async function fetchBharatPeTransactions(merchantId, token, cookie) {
     const now = Date.now();
@@ -38,13 +38,13 @@ app.post('/checkout/create', (req, res) => {
             amount, 
             upi_id, 
             merchant_id, 
-            merchant_token, 
             cookie, 
             webhook_url, 
             secret,
             redirect_url 
         } = req.body;
 
+        const merchant_token = req.body.merchant_token || req.body.token;
         const targetUpi = upi_id || 'BHARATPE.9K0O0W0A8H734919@unitype';
         const orderUid = 'BP-' + Math.random().toString(36).substring(2, 9).toUpperCase();
 
@@ -55,10 +55,8 @@ app.post('/checkout/create', (req, res) => {
         let upiUri = '';
 
         if (isOpenMode) {
-            // Open Mode: Bina amount ka generic QR
             upiUri = `upi://pay?pa=${targetUpi}&pn=Merchant&cu=INR`;
         } else {
-            // Fixed Mode: 0.01 se lekar 0.50 tak paise add karega (e.g. 1.03, 1.25)
             const randomPaise = (Math.floor(Math.random() * 50) + 1) / 100;
             finalAmount = (inputAmt + randomPaise).toFixed(2);
             upiUri = `upi://pay?pa=${targetUpi}&pn=Merchant&am=${finalAmount}&cu=INR`;
@@ -66,7 +64,6 @@ app.post('/checkout/create', (req, res) => {
 
         const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(upiUri)}`;
 
-        // Stateless Token Payload (Zero Database Required)
         const tokenPayload = {
             order_uid: orderUid,
             mode: isOpenMode ? 'OPEN' : 'FIXED',
@@ -120,13 +117,17 @@ app.post('/checkout/verify', async (req, res) => {
             return res.status(400).json({ status: "ERROR", message: "Invalid verify token" });
         }
 
+        // 10-Minute Timeout Protection
+        if ((Date.now() - order.created_at) > (10 * 60 * 1000)) {
+            return res.json({ status: "EXPIRED", message: "Payment session expired." });
+        }
+
         const txns = await fetchBharatPeTransactions(order.merchant_id, order.merchant_token, order.cookie);
 
         for (const t of txns) {
             const txnAmount = parseFloat(t.amount || t.txnAmount || 0);
             const statusUpper = String(t.status || t.txnStatus || '').toUpperCase();
 
-            // Transaction timestamp validation (Fresh payment check)
             const txnTime = new Date(t.paymentTimestamp || t.transactionTime || t.createdAt || Date.now()).getTime();
             const isFresh = txnTime >= (order.created_at - 60000);
 
@@ -134,12 +135,10 @@ app.post('/checkout/verify', async (req, res) => {
                 let isMatched = false;
 
                 if (order.mode === 'FIXED') {
-                    // Exact 0.01 - 0.50 decimal match
                     if (Math.abs(txnAmount - order.amount) < 0.01) {
                         isMatched = true;
                     }
                 } else if (order.mode === 'OPEN' && isFresh) {
-                    // Open mode me recent fresh payment match
                     isMatched = true;
                 }
 
@@ -148,7 +147,6 @@ app.post('/checkout/verify', async (req, res) => {
                     const txnId = 'BP-TXN-' + Math.floor(100000 + Math.random() * 900000);
                     const payerName = t.payerName || 'Verified Payer';
 
-                    // Signed Webhook trigger (agar configured ho)
                     if (order.webhook_url) {
                         dispatchSignedWebhook(order, txnAmount, utr, txnId, payerName);
                     }
@@ -176,7 +174,7 @@ app.post('/checkout/verify', async (req, res) => {
 });
 
 // =========================================================================
-// 3. LEGACY ENDPOINT: /api/check (Purani integrations ke backward compatibility ke liye)
+// 3. LEGACY ENDPOINT: /api/check
 // =========================================================================
 app.get('/api/check', async (req, res) => {
     const { merchantId, token, cookie, amount } = req.query;
@@ -192,7 +190,6 @@ app.get('/api/check', async (req, res) => {
         const txns = await fetchBharatPeTransactions(merchantId, token, cookie);
         const checkAmount = parseFloat(amount);
 
-        // Open QR Mode (agar amount missing ya 0 ho)
         if (!checkAmount || checkAmount === 0 || isNaN(checkAmount)) {
             for (const t of txns) {
                 const txnAmount = parseFloat(t.amount || t.txnAmount || 0);
@@ -212,7 +209,6 @@ app.get('/api/check', async (req, res) => {
             return res.json({ status: "PENDING", message: "No recent payments found" });
         }
 
-        // Fixed / Decimal Mode
         for (const t of txns) {
             const txnAmount = parseFloat(t.amount || t.txnAmount || 0);
             const statusUpper = String(t.status || t.txnStatus || '').toUpperCase();
@@ -238,7 +234,7 @@ app.get('/api/check', async (req, res) => {
 });
 
 // =========================================================================
-// 4. SIGNED WEBHOOK DISPATCHER (HMAC-SHA256)
+// 4. SIGNED WEBHOOK DISPATCHER
 // =========================================================================
 async function dispatchSignedWebhook(order, paidAmount, utr, txnId, payerName) {
     const payload = {
