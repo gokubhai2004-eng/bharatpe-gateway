@@ -1,0 +1,89 @@
+====================================================================
+               BHARATPE AUTO-VERIFY API FORMAT DOCUMENTATION
+====================================================================
+
+Vercel API Base URL:
+https://bharatpe-gateway-olive.vercel.app/api/check
+
+--------------------------------------------------------------------
+1. FIXED / DECIMAL OFFSET AMOUNT MODE (Enter Amount System)
+--------------------------------------------------------------------
+
+Bot Request URL:
+GET /api/check?amount=50.25
+
+Case A: Payment Success (Payment mil gayi)
+HTTP Status: 200 OK
+Response JSON:
+{
+  "status": "COMPLETED",
+  "amount": 50.25,
+  "utr": "412345678901",
+  "payer_name": "Customer Name"
+}
+
+Case B: Payment Pending (Abhi payment nahi aayi)
+HTTP Status: 200 OK
+Response JSON:
+{
+  "status": "PENDING",
+  "message": "Payment not received yet"
+}
+
+--------------------------------------------------------------------
+2. OPEN QR MODE (Scan & Pay Any Amount System)
+--------------------------------------------------------------------
+
+Bot Request URL:
+GET /api/check?amount=0
+
+Case A: Payment Received (Koi bhi amount receive hua)
+HTTP Status: 200 OK
+Response JSON:
+{
+  "status": "COMPLETED",
+  "recent_received": {
+    "amount": 100,
+    "utr": "412345678901",
+    "payer_name": "Customer Name"
+  }
+}
+
+Case B: No Recent Payment (Koi payment record me nahi hai)
+HTTP Status: 200 OK
+Response JSON:
+{
+  "status": "PENDING",
+  "message": "No recent payments found"
+}
+
+--------------------------------------------------------------------
+3. ERROR RESPONSE (Credentials Expire / Invalid Request)
+--------------------------------------------------------------------
+
+HTTP Status: 500 Internal Server Error / 400 Bad Request
+Response JSON:
+{
+  "status": "ERROR",
+  "details": "Error message or BharatPe upstream error"
+}
+
+--------------------------------------------------------------------
+4. TELEGRAM BOT VERIFICATION CHECK RULES
+--------------------------------------------------------------------
+
+1. Response me status check karein:
+   res.get("status") == "COMPLETED"
+
+2. Extract UTR and Amount:
+   - Fixed Mode:
+     amount = res.get("amount")
+     utr = res.get("utr")
+   - Open QR Mode:
+     amount = res.get("recent_received", {}).get("amount")
+     utr = res.get("recent_received", {}).get("utr")
+
+3. Anti-Collision & Duplicate Protection:
+   - Check karein: if utr not in used_utrs:
+   - Verification hote hi: used_utrs.add(utr)
+====================================================================
